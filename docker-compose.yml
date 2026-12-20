@@ -6,30 +6,22 @@ services:
     privileged: true
     user: root
     environment:
-      DEBUG: LOG_DEBUG
       WEBDRIVE_URLS: $WEBDAV_URLS  # Mehrere URLs, durch Komma getrennt
       WEBDRIVE_USERNAME: $WEBDAV_USERNAME  # Einheitlicher Benutzername
       WEBDRIVE_PASSWORD: $WEBDAV_PASSWORD  # Einheitliches Passwort
-      RCLONE_CACHE_CHUNK_SIZE: 5M
-      RCLONE_CACHE_INFO_AGE: 1h
-      RCLONE_CACHE_CHUNK_TOTAL_SIZE: 10G
-      RCLONE_CACHE_DB_PATH: /var/cache/webdav
-      RCLONE_CACHE_CHUNK_CLEAN_INTERVAL: 1m
-      RCLONE_CACHE_READ_RETRIES: 3 
+      RCLONE_VFS_CACHE_MAX_SIZE: 10G  # Obergrenze des VFS-Cache je Mount
       UID: 1000
       GID: 1000
     networks:
       - webdav-nw
     volumes:
-      - ./data:/mnt/webdrive1:rshared
-      - ./data2:/mnt/webdrive2:rshared  # Füge zusätzliche Verzeichnisse hinzu
-      - ./cache:/var/cache/webdav:rw
-    healthcheck:
-      test: ["CMD-SHELL", "test -f /usr/local/bin/mounted && sleep 1 || exit 1"]
-      interval: 20s
-      timeout: 15s
-      retries: 10
-      start_period: 10s     
+      # Elternordner binden, nicht jeden Mountpoint einzeln: nach einem harten
+      # Abbruch räumt der nächste Start den toten FUSE-Mount selbst weg.
+      # Host: ./data/webdrive1, ./data/webdrive2, ... (je URL einer)
+      - ./data:/mnt:rshared
+      - ./cache:/var/cache/webdav:rw    # VFS-Cache (RCLONE_CACHE_DIR)
+    # Kein eigener healthcheck: das Image bringt healthcheck.sh mit, der nur
+    # healthy meldet, solange jeder Mount ein lebendes rclone-FUSE-Overlay hat.
 networks:
   webdav-nw:
     internal: false

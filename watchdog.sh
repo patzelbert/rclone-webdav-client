@@ -22,10 +22,10 @@ export LOG_FILE="${LOG_FILE:-/var/log/rclone.log}"
 export CONFIG_FILE="${CONFIG_FILE:-/root/.config/rclone/rclone.conf}"
 export REGISTRY="${REGISTRY:-/run/webdav/mounts}"
 
-# shellcheck source=trap.sh
-. /usr/local/bin/trap.sh
 # shellcheck source=webdav-mount.sh
 . /usr/local/bin/webdav-mount.sh
+# shellcheck source=trap.sh
+. /usr/local/bin/trap.sh
 
 TAB=$(printf '\t')
 
@@ -53,9 +53,7 @@ while true; do
         echo "container restarts and remounts cleanly (re-propagating to"
         echo "consumer containers)."
         echo "-----------------------------------------------------------"
-        for m in /mnt/webdrive*; do
-            [ -d "$m" ] && clear_mount "$m"
-        done
+        unmount_all
         exit 1
     fi
 
