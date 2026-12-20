@@ -9,22 +9,21 @@ on:
     paths:
       - 'README.md'
 
+permissions:
+  contents: read
+
 jobs:
   hub:
     runs-on: ubuntu-latest
     steps:
-      -
-        name: Checkout
-        uses: actions/checkout@v3
-        with:
-          submodules: true
-      -
-        # Note: This uses the password, not the token as this action would
-        # otherwise not work. 
+      - name: Checkout
+        uses: actions/checkout@v7
+      - # Note: This uses the password, not the token as this action would
+        # otherwise not work.
         name: Update repo description at Docker Hub
-        uses: peter-evans/dockerhub-description@v4
+        uses: peter-evans/dockerhub-description@v5
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
           repository: patzelbert/rclone-webdav-client
-          short-description: WebDAV client for Docker with easy access to all davfs2 options
+          short-description: Mount WebDAV shares via rclone FUSE and share them with the host and other containers
