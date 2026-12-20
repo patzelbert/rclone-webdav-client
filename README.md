@@ -116,9 +116,9 @@ mount on the host as a dead entry ("Transport endpoint is not connected").
 - **Parent bind (recommended):** the dead entry sits *below* the bind source.
   The next start sees it, detaches it and mounts again; nothing to clean up.
 - **Mount point bound directly** (`./data:/mnt/webdrive1:rshared`, the layout
-  of older versions): the dead entry *is* the bind source, and Docker refuses
-  to start the container ("error while creating mount source path … file
-  exists"). Free it on the host with `sudo umount -l <host dir>`, then switch
+  of older versions): the dead entry *is* the bind source, and depending on
+  the Docker version Docker refuses to start the container ("error while
+  creating mount source path … file exists"). Free it on the host with `sudo umount -l <host dir>`, then switch
   to the parent bind: move the host directories one level down, or keep their
   names with `WEBDRIVE_MOUNTS`. For example `data/import` and
   `data/originals` become `- ./data:/mnt/webdav:rshared` with

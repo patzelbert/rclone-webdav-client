@@ -202,12 +202,16 @@ run_raw leg -e WEBDRIVE_PASSWORD=s3cret \
     -v "$WORK/leg/m1:/mnt/webdrive1:rshared" -v "$WORK/leg/m2:/mnt/webdrive2:rshared"
 check "legacy layout still mounts" wait_for 60 is_health "$P-leg" healthy
 check "legacy mount on the host" wait_for 10 grep -q hello "$WORK/leg/m1/hello.txt"
-# Characterisation of Docker, not of the image: after a SIGKILL the stale host
-# mount is the bind SOURCE and Docker refuses to start. This is why the parent
-# bind above is the recommended layout.
+# Characterisation of Docker, not of the image, so reported but not counted:
+# after a SIGKILL the stale host mount is the bind SOURCE; Docker 29.10 on
+# tnt-server refuses to start, the GitHub runner's Docker starts it. The parent
+# bind above recovers on both, which is why it is the recommended layout.
 docker kill "$P-leg" >/dev/null
-check "legacy layout: docker start fails after SIGKILL (known limitation)" \
-    sh -c "! docker start $P-leg >/dev/null 2>&1"
+if docker start "$P-leg" >/dev/null 2>&1; then
+    echo "INFO legacy layout: this Docker starts again after SIGKILL"
+else
+    echo "INFO legacy layout: this Docker refuses to start after SIGKILL (stale bind source)"
+fi
 
 echo "== result: $PASS passed, $FAIL failed"
 exit "$FAIL"
