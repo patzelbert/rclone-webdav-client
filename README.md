@@ -1,138 +1,141 @@
-# Dockerised RCLONE WebDAV Client
+# Dockerised rclone WebDAV client
 
-This Docker [image] and associated [project] facilitate
-mounting of remote WebDAV resources into containers. Mounting is implemented
-using [rclone] and the image makes it possible to set all supported rclone
-[configuration] options for the share. The image basically implements a docker
-[volume] on the cheap: Used with the proper creation options (see below) , you
-should be able to bind-mount back the remote bucket onto a host directory. This
-directory will make the content of the bucket available to processes, but also
-all other containers on the host. The image automatically unmounts the remote
-bucket on container termination.
+This Docker [image] and its [project] mount one or more remote WebDAV shares
+inside a container with [rclone] (FUSE) and bind-mount them back to the host,
+so processes on the host and other containers can use the files. It is a
+docker [volume] on the cheap. The container checks that every mount is live,
+restarts itself when one dies, and unmounts cleanly when it stops.
 
   [image]: https://hub.docker.com/r/patzelbert/rclone-webdav-client
   [project]: https://github.com/patzelbert/rclone-webdav-client
-  [rclone]: https://github.com/search?q=rclone&type=repositories
-  [configuration]: https://rclone.org/
+  [rclone]: https://rclone.org/
   [volume]: https://docs.docker.com/storage/
 
 ## Example
 
-Provided the existence of a directory called `/mnt/tmp` on the host, the
-following command would mount a remote WebDAV resource, ensure that
-authentication details are never requested from the command-line and bind-mount
-the remote resource onto the host's `/mnt/tmp` in a way that makes the remote
-files accessible to processes and/or other containers running on the same host.
+Each URL in `WEBDRIVE_URLS` is mounted on `/mnt/webdrive1`, `/mnt/webdrive2`,
+… in order. Bind the PARENT directory with `rshared`: the mounts then appear
+on the host as `/srv/webdav/webdrive1`, `/srv/webdav/webdrive2`, … and reach
+every container that binds that directory.
 
-```Shell
-docker run -it --rm \
+```shell
+docker run -d --name webdav \
     --device /dev/fuse \
     --cap-add SYS_ADMIN \
-    --security-opt "apparmor=unconfined" \
-    --env "WEBDRIVE_USERNAME=<YourUserName>" \
-    --env "WEBDRIVE_PASSWORD=<SuperSecretPassword>" \
-    --env "WEBDRIVE_URLS=https://dav.box.com/dav,https://dav.box.com/dav2" \
-    --env "RCLONE_CACHE_INFO_AGE=1h" \
-    -v /mnt/tmp:/mnt/webdrive1:rshared \
+    --security-opt apparmor=unconfined \
+    --env "WEBDRIVE_URLS=https://dav.example.com/a,https://dav.example.com/b" \
+    --env "WEBDRIVE_USERNAME=<user>" \
+    --env "WEBDRIVE_PASSWORD_FILE=/run/secrets/webdav_password" \
+    -v /srv/secrets/webdav_password:/run/secrets/webdav_password:ro \
+    -v /srv/webdav:/mnt:rshared \
     patzelbert/rclone-webdav-client
 ```
 
-The `--device`, `--cap-add` and `--security-opt` options and their values are to
-make sure that the container will be able to make available the WebDAV resource
-using FUSE. `rshared` is what ensures that bind mounting makes the files and
-directories available back to the host and recursively to other containers.
+`--device`, `--cap-add` and `--security-opt` allow FUSE inside the container
+(`privileged: true` works as well). The host directory must sit on a shared
+mount (`findmnt -o PROPAGATION /` shows `shared`). Why the parent and not each
+mount point: see [Restart after a crash](#restart-after-a-crash).
 
-## Container Options
+## Docker Compose
 
-A series of environment variables, most led by `WEBDRIVE_` can be used to
-parametrise the container:
+```yaml
+services:
+  webdav-client:
+    image: patzelbert/rclone-webdav-client:latest
+    restart: always
+    privileged: true
+    environment:
+      WEBDRIVE_URLS: $WEBDAV_URLS
+      WEBDRIVE_USERNAME: $WEBDAV_USERNAME
+      WEBDRIVE_PASSWORD: $WEBDAV_PASSWORD
+      UID: 1000
+      GID: 1000
+    volumes:
+      - ./data:/mnt:rshared            # host: ./data/webdrive1, ./data/webdrive2
+      - ./cache:/var/cache/webdav:rw
+```
 
-* `WEBDRIVE_URLS` is the comma seperated list of URLs at which to find the WebDAV resource.
-* `WEBDRIVE_USERNAME` is the user to use for accessing the resource.
-* `WEBDRIVE_PASSWORD` is the password for that user.
-* `WEBDRIVE_PASSWORD_FILE` points instead to a file that will contain the
-  password for the user. When this is present, the password will be taken from
-  the file instead of from the `WEBDRIVE_PASSWORD` variable. If that variable
-  existed, it will be disregarded. This makes it easy to pass passwords using 
-  Docker [secrets].
-* `UID` is the user ID for the owner of the share inside the container.
-* `GID` is the user ID for the owner of the share inside the container.
+Do not override `healthcheck:` in Compose: the image's own check is the one
+that detects a dead mount (see [Health and self-healing](#health-and-self-healing)).
+A consumer container can wait for the mounts with
+`depends_on: { webdav-client: { condition: service_healthy } }`.
+
+## Container options
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `WEBDRIVE_URLS` | – | Comma-separated WebDAV URLs, mounted on `/mnt/webdriveN` |
+| `WEBDRIVE_USERNAME` | – | User for all URLs |
+| `WEBDRIVE_PASSWORD` | – | Password for all URLs |
+| `WEBDRIVE_MOUNTS` | `/mnt/webdrive1`, … | Comma-separated container mount points, same order and count as `WEBDRIVE_URLS`, e.g. `/mnt/webdav/import,/mnt/webdav/originals`. A count mismatch stops the container with an error. |
+| `WEBDRIVE_PASSWORD_FILE` | – | File with the password (Docker [secrets]); wins over `WEBDRIVE_PASSWORD`. A missing or unreadable file stops the container with an error. |
+| `UID`, `GID` | `0` | Owner of the files in the mount |
+| `RCLONE_CACHE_DIR` | `/var/cache/webdav` | VFS cache location; mount a volume here to keep it on the host |
+| `RCLONE_VFS_CACHE_MAX_SIZE` | `10G` | Upper limit of the VFS cache |
+| `RCLONE_VFS_CACHE_MAX_AGE` | `1h` | How long unused files stay in the cache |
+| `RCLONE_LOG_LEVEL` | `WARNING` | rclone log level (`DEBUG`, `INFO`, `NOTICE`, `ERROR`); the log is `/var/log/rclone.log` |
 
   [secrets]: https://docs.docker.com/engine/swarm/secrets/
 
-## Rclone Options
+## rclone options
 
-All [configuration] options recognised by rclone can be given for that particular
-share. Environment variables should be created out of the name of the
-configuration option for this to work. Any existing option should be translated
-to uppercase and led by the keyword `RCLONE_` to be recognised. So to set the
-rclone option called `cache-info-age` to `1m`, you would set the environment variable
-`RCLONE_CACHE_INFO_AGE` to `1m`.
+rclone reads every command-line flag from an environment variable: upper-case
+the flag name, replace `-` with `_` and prefix `RCLONE_`. To set
+`--dir-cache-time 30m`, set `RCLONE_DIR_CACHE_TIME=30m`. The mount runs with
+`--vfs-cache-mode full`, generous timeouts and retries for slow servers; see
+[webdav-mount.sh](webdav-mount.sh) and the [rclone flags] reference.
 
-## Commands
+  [rclone flags]: https://rclone.org/flags/
 
-By default, containers based on this image will keep listing the content of the
-mounted directory at regular intervals. This is implemented by the
-[command](./ls.sh) that it is designed to execute once the remote WebDAV
-resource has been mounted. If you did not wish this behaviour, pass `empty.sh`
-as the command instead.
+## Health and self-healing
 
-Note that both of these commands ensure that the remote WebDAV resource is
-unmounted from the mountpoint at termination, so you should really pick one or
-the other to allow for proper operation. If the mountpoint was not unmounted,
-your mount system will be unstable as it will contain an unknown entry.
-
-Automatic unmounting is achieved through a combination of a `trap` in the
-command being executed and [tini]. [tini] is made available directly in this
-image to make it possible to run in [Swarm] environments.
-
-special thanks to [efrecon].
+- **Healthcheck:** [healthcheck.sh](healthcheck.sh) reports healthy only while
+  every mount has a rclone FUSE entry that also answers a `stat`. A bind
+  mount without rclone behind it, or a FUSE mount whose rclone process died
+  ("Transport endpoint is not connected"), turns the container unhealthy.
+- **Watchdog:** the default command [watchdog.sh](watchdog.sh) runs the same
+  check every 30 s. When a mount is down it detaches all mounts and exits
+  with code 1, so `restart: always` mounts everything fresh. A restart, not an
+  in-place remount, is what re-propagates the mount into already running
+  consumer containers.
+- **Without watchdog:** pass `empty.sh` as the command to keep the container
+  running without restarts; the healthcheck still reports dead mounts.
+- **Shutdown:** on `SIGTERM` [trap.sh](trap.sh) lazily unmounts every mount
+  and stops rclone, so no stale mount stays on the host. [tini] forwards the
+  signal to the whole process group. A mount that fails at start-up detaches
+  the mounts placed before it, too.
 
   [tini]: https://github.com/krallin/tini
-  [Swarm]: https://docs.docker.com/engine/swarm/
+
+## Restart after a crash
+
+When the container is killed before it can unmount (SIGKILL after the stop
+timeout, out of memory, Docker daemon restart), the kernel leaves its FUSE
+mount on the host as a dead entry ("Transport endpoint is not connected").
+
+- **Parent bind (recommended):** the dead entry sits *below* the bind source.
+  The next start sees it, detaches it and mounts again; nothing to clean up.
+- **Mount point bound directly** (`./data:/mnt/webdrive1:rshared`, the layout
+  of older versions): the dead entry *is* the bind source, and Docker refuses
+  to start the container ("error while creating mount source path … file
+  exists"). Free it on the host with `sudo umount -l <host dir>`, then switch
+  to the parent bind: move the host directories one level down, or keep their
+  names with `WEBDRIVE_MOUNTS`. For example `data/import` and
+  `data/originals` become `- ./data:/mnt/webdav:rshared` with
+  `WEBDRIVE_MOUNTS: /mnt/webdav/import,/mnt/webdav/originals`.
+
+## Development
+
+- **Lint:** `shellcheck -s sh -x *.sh tests/*.sh`
+- **Integration test:** `sh tests/integration.sh` on a Docker host with
+  `/dev/fuse`. It builds the image, starts a throw-away WebDAV server and
+  checks mounting, host propagation, password file, VFS cache, healthcheck,
+  watchdog and shutdown, then removes everything it created. The exit code is
+  the number of failed checks.
+- **CI:** [images.yml](.github/workflows/images.yml) runs both on every push
+  and pull request, pushes the multi-arch image (amd64, arm64) from `main`,
+  and rebuilds weekly for Alpine and rclone updates.
+
+Special thanks to [efrecon], whose WebDAV client this project started from.
+
   [efrecon]: https://github.com/efrecon
-
-  
-## Docker Compose
-```Shell
-	services:
-	  webdav-client:
-		image: patzelbert/rclone-webdav-client:latest
-		container_name: webdav-client
-		restart: always
-		privileged: true
-		user: root
-		environment:
-		  DEBUG: LOG_DEBUG
-		  WEBDRIVE_USERNAME: $WEBDAV_USERNAME
-		  WEBDRIVE_PASSWORD: $WEBDAV_PASSWORD
-		  WEBDRIVE_URLS: $WEBDAV_URLS
-		  RCLONE_CACHE_CHUNK_SIZE: 5M
-		  RCLONE_CACHE_INFO_AGE: 1h
-		  RCLONE_CACHE_CHUNK_TOTAL_SIZE: 10G
-		  RCLONE_CACHE_DB_PATH: /var/cache/webdav
-		  RCLONE_CACHE_CHUNK_CLEAN_INTERVAL: 1m
-		  RCLONE_CACHE_READ_RETRIES: 3 
-		  UID: 1000
-		  GID: 1000
-		networks:
-		  - webdav-nw
-		volumes:
-		  - ./data:/mnt/webdrive1:rshared
-		  - ./cache:/var/cache/webdav:rw
-		healthcheck:
-		  test: ["CMD-SHELL", "test -f /usr/local/bin/mounted  && sleep 1 || exit 1"]
-		  interval: 20s
-		  timeout: 15s
-		  retries: 10
-		  start_period: 10s     
-	networks:
-	  webdav-nw:
-		internal: false
-		driver: bridge
-		driver_opts:
-		  com.docker.network.bridge.name: webdav-${PROJECT_NAME}
-		  com.docker.network.bridge.enable_icc: 1
-
-```
-
