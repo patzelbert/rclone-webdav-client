@@ -1,0 +1,5 @@
+# The scripts run inside a Linux container: CRLF breaks the shebang
+# ("env: can't execute 'sh'"), so keep LF regardless of core.autocrlf.
+*.sh        text eol=lf
+Dockerfile  text eol=lf
+*.yml       text eol=lf
